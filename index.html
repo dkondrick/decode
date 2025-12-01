@@ -1,0 +1,578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Decodable Text Generator</title>
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body>
+  <div id="root"></div>
+  
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    function DecodableTextGenerator() {
+      const [mode, setMode] = useState('teacher');
+      const [readingLevel, setReadingLevel] = useState('');
+      const [subject, setSubject] = useState('');
+      const GOOGLE_API_KEY = 'AIzaSyBgnCNjaDZn08ucG4drhdxpF9sQI9tzYOw';
+      const [generatedContent, setGeneratedContent] = useState(null);
+      const [loading, setLoading] = useState(false);
+      const [error, setError] = useState('');
+      const [webhookUrl, setWebhookUrl] = useState('https://script.google.com/a/macros/ripleycsd.org/s/AKfycbzjYgaxDot45DvIESwwn8HLwVkXMF9PPAU2E7PjPsKl2KCdTJUxtySpPaFOfrDKLDDLRw/exec');
+      
+      const [studentName, setStudentName] = useState('');
+      const [studentAnswers, setStudentAnswers] = useState({});
+      const [submitting, setSubmitting] = useState(false);
+      const [submitted, setSubmitted] = useState(false);
+
+      const generateContent = async () => {
+        if (!readingLevel || !subject) {
+          setError('Please fill in both reading level and subject');
+          return;
+        }
+
+        setLoading(true);
+        setError('');
+
+        try {
+          const prompt = `Create a decodable text for ${readingLevel} reading level about ${subject}. 
+
+Requirements:
+- The text should be age-appropriate and engaging
+- Use phonetic patterns appropriate for the reading level
+- Length should be 150-250 words
+- Include clear paragraph breaks
+
+Then create 5 comprehension questions about the text:
+- Mix of literal, inferential, and vocabulary questions
+- Provide 4 multiple choice options (A, B, C, D) for each
+- Mark the correct answer
+
+Format your response as JSON:
+{
+  "text": "the decodable text here",
+  "questions": [
+    {
+      "question": "question text",
+      "options": ["A) option", "B) option", "C) option", "D) option"],
+      "correct": "A"
+    }
+  ]
+}`;
+
+          console.log('Calling Gemini API...');
+          console.log('API Key:', GOOGLE_API_KEY.substring(0, 10) + '...');
+          console.log('URL:', `https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${GOOGLE_API_KEY}`);
+          
+          const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent?key=${GOOGLE_API_KEY}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts: [{ text: prompt }] }]
+            })
+          }).catch(err => {
+            console.error('Fetch error:', err);
+            throw new Error(`Network error: ${err.message}`);
+          });
+
+          console.log('Response status:', response.status);
+
+          if (!response.ok) {
+            const errorText = await response.text();
+            console.error('API Error:', errorText);
+            throw new Error(`API Error: ${response.status} - ${errorText}`);
+          }
+
+          const data = await response.json();
+          console.log('API Response:', data);
+          
+          const content = data.candidates[0].content.parts[0].text;
+
+          const jsonMatch = content.match(/\{[\s\S]*\}/);
+          if (jsonMatch) {
+            const parsed = JSON.parse(jsonMatch[0]);
+            const contentData = {
+              ...parsed,
+              readingLevel,
+              subject,
+              timestamp: new Date().toISOString(),
+              id: Date.now().toString()
+            };
+            setGeneratedContent(contentData);
+            
+            localStorage.setItem('currentContent', JSON.stringify(contentData));
+          } else {
+            throw new Error('Could not parse response');
+          }
+        } catch (err) {
+          setError(`Error: ${err.message}`);
+        } finally {
+          setLoading(false);
+        }
+      };
+
+      const submitStudentResponse = async () => {
+        if (!studentName.trim()) {
+          setError('Please enter your name');
+          return;
+        }
+
+        const answeredCount = Object.keys(studentAnswers).length;
+        if (answeredCount < generatedContent.questions.length) {
+          setError('Please answer all questions');
+          return;
+        }
+
+        setSubmitting(true);
+        setError('');
+
+        const form = document.createElement('form');
+        form.method = 'GET';
+        form.action = webhookUrl;
+        form.target = 'hidden_iframe';
+        form.style.display = 'none';
+
+        const timestampInput = document.createElement('input');
+        timestampInput.name = 'timestamp';
+        timestampInput.value = new Date().toISOString();
+        form.appendChild(timestampInput);
+
+        const nameInput = document.createElement('input');
+        nameInput.name = 'studentName';
+        nameInput.value = studentName;
+        form.appendChild(nameInput);
+
+        const levelInput = document.createElement('input');
+        levelInput.name = 'readingLevel';
+        levelInput.value = generatedContent.readingLevel;
+        form.appendChild(levelInput);
+
+        const subjectInput = document.createElement('input');
+        subjectInput.name = 'subject';
+        subjectInput.value = generatedContent.subject;
+        form.appendChild(subjectInput);
+
+        generatedContent.questions.forEach((q, idx) => {
+          const qInput = document.createElement('input');
+          qInput.name = `question${idx + 1}`;
+          qInput.value = q.question;
+          form.appendChild(qInput);
+
+          const aInput = document.createElement('input');
+          aInput.name = `answer${idx + 1}`;
+          aInput.value = studentAnswers[idx];
+          form.appendChild(aInput);
+
+          const cInput = document.createElement('input');
+          cInput.name = `correct${idx + 1}`;
+          cInput.value = q.correct;
+          form.appendChild(cInput);
+
+          const isCorrectInput = document.createElement('input');
+          isCorrectInput.name = `isCorrect${idx + 1}`;
+          isCorrectInput.value = studentAnswers[idx] === q.correct;
+          form.appendChild(isCorrectInput);
+        });
+
+        let iframe = document.getElementById('hidden_iframe');
+        if (!iframe) {
+          iframe = document.createElement('iframe');
+          iframe.name = 'hidden_iframe';
+          iframe.id = 'hidden_iframe';
+          iframe.style.display = 'none';
+          
+          iframe.onload = function() {
+            console.log('Form submitted successfully');
+          };
+          
+          document.body.appendChild(iframe);
+        }
+
+        document.body.appendChild(form);
+        
+        console.log('Submitting form to:', webhookUrl);
+        form.submit();
+
+        setTimeout(() => {
+          setSubmitted(true);
+          setStudentName('');
+          setStudentAnswers({});
+          setSubmitting(false);
+          if (document.body.contains(form)) {
+            document.body.removeChild(form);
+          }
+        }, 1500);
+      };
+
+      const exportToCSV = () => {
+        if (!generatedContent) return;
+
+        const headers = ['Timestamp', 'Reading Level', 'Subject', 'Student Name', 'Question', 'Student Answer', 'Correct Answer', 'Is Correct'];
+        const rows = [headers.join(',')];
+        
+        generatedContent.questions.forEach((q, idx) => {
+          rows.push([
+            generatedContent.timestamp,
+            generatedContent.readingLevel,
+            generatedContent.subject,
+            '[Student Name]',
+            `"${q.question.replace(/"/g, '""')}"`,
+            '[Student Answer]',
+            q.correct,
+            '[TRUE/FALSE]'
+          ].join(','));
+        });
+
+        const csv = rows.join('\n');
+        const blob = new Blob([csv], { type: 'text/csv' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `decodable-text-${Date.now()}.csv`;
+        a.click();
+      };
+
+      const exportToJSON = () => {
+        if (!generatedContent) return;
+
+        const blob = new Blob([JSON.stringify(generatedContent, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `decodable-text-${Date.now()}.json`;
+        a.click();
+      };
+
+      const generateStudentLink = () => {
+        const baseUrl = window.location.href.split('?')[0];
+        const params = new URLSearchParams({
+          mode: 'student',
+          id: generatedContent.id,
+          webhook: webhookUrl
+        });
+        return `${baseUrl}?${params.toString()}`;
+      };
+
+      const copyStudentLink = () => {
+        const link = generateStudentLink();
+        navigator.clipboard.writeText(link);
+        alert('Student link copied to clipboard!');
+      };
+
+      useEffect(() => {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('mode') === 'student') {
+          setMode('student');
+          const webhook = params.get('webhook');
+          if (webhook) setWebhookUrl(webhook);
+          
+          const contentId = params.get('id');
+          const stored = localStorage.getItem('currentContent');
+          
+          console.log('Student mode activated');
+          console.log('Content ID from URL:', contentId);
+          console.log('Stored content:', stored);
+          
+          if (stored) {
+            const parsedContent = JSON.parse(stored);
+            console.log('Loaded content:', parsedContent);
+            setGeneratedContent(parsedContent);
+          } else {
+            console.log('No stored content found');
+          }
+        }
+      }, []);
+
+      if (mode === 'student') {
+        return (
+          <div className="min-h-screen bg-gradient-to-br from-green-50 to-blue-50 p-6">
+            <div className="max-w-4xl mx-auto">
+              <div className="bg-white rounded-lg shadow-xl p-8">
+                <div className="flex items-center gap-3 mb-6">
+                  <svg className="w-8 h-8 text-green-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+                  </svg>
+                  <h1 className="text-3xl font-bold text-gray-800">Reading Assignment</h1>
+                </div>
+
+                {!generatedContent ? (
+                  <div className="text-center py-12">
+                    <p className="text-gray-600 text-lg">No assignment loaded. Please use the link provided by your teacher.</p>
+                  </div>
+                ) : submitted ? (
+                  <div className="text-center py-12">
+                    <div className="bg-green-100 border-2 border-green-500 rounded-lg p-8">
+                      <h2 className="text-2xl font-bold text-green-800 mb-4">✅ Submitted!</h2>
+                      <p className="text-green-700">Great job! Your answers have been sent to your teacher.</p>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-6">
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">
+                        Your Name
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Enter your full name"
+                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-green-500 focus:border-transparent"
+                        value={studentName}
+                        onChange={(e) => setStudentName(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="bg-blue-50 p-6 rounded-lg">
+                      <h2 className="text-xl font-bold text-gray-800 mb-4">Read the Text</h2>
+                      <div className="prose prose-lg">
+                        {generatedContent.text.split('\n').map((paragraph, idx) => (
+                          <p key={idx} className="mb-3 text-gray-700 leading-relaxed">{paragraph}</p>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="bg-purple-50 p-6 rounded-lg">
+                      <h2 className="text-xl font-bold text-gray-800 mb-4">Answer the Questions</h2>
+                      <div className="space-y-6">
+                        {generatedContent.questions.map((q, idx) => (
+                          <div key={idx} className="bg-white p-4 rounded-lg shadow">
+                            <p className="font-semibold text-gray-800 mb-3">
+                              {idx + 1}. {q.question}
+                            </p>
+                            <div className="space-y-2">
+                              {q.options.map((opt, optIdx) => {
+                                const letter = opt.charAt(0);
+                                return (
+                                  <label key={optIdx} className="flex items-center gap-3 p-2 rounded hover:bg-gray-50 cursor-pointer">
+                                    <input
+                                      type="radio"
+                                      name={`question-${idx}`}
+                                      value={letter}
+                                      checked={studentAnswers[idx] === letter}
+                                      onChange={(e) => setStudentAnswers({...studentAnswers, [idx]: e.target.value})}
+                                      className="w-4 h-4 text-green-600"
+                                    />
+                                    <span className="text-gray-700">{opt}</span>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {error && (
+                      <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg">
+                        {error}
+                      </div>
+                    )}
+
+                    <button
+                      onClick={submitStudentResponse}
+                      disabled={submitting}
+                      className="w-full bg-green-600 text-white py-3 px-6 rounded-lg font-medium hover:bg-green-700 disabled:bg-gray-400 disabled:cursor-not-allowed flex items-center justify-center gap-2 transition"
+                    >
+                      {submitting ? (
+                        <>
+                          <svg className="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
+                            <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                            <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                          </svg>
+                          Submitting...
+                        </>
+                      ) : (
+                        <>
+                          <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+                          </svg>
+                          Submit Answers
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      }
+
+      return (
+        <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-50 p-6">
+          <div className="max-w-4xl mx-auto">
+            <div className="bg-white rounded-lg shadow-xl p-8">
+              <div className="flex items-center gap-3 mb-6">
+                <svg className="w-8 h-8 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
+                </svg>
+                <h1 className="text-3xl font-bold text-gray-800">Decodable Text Generator</h1>
+                <span className="ml-auto text-sm bg-blue-100 text-blue-800 px-3 py-1 rounded-full">Teacher Mode</span>
+              </div>
+
+              <div className="space-y-6">
+                <div className="grid md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Reading Level
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g., Grade 1, Kindergarten, Early Reader"
+                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      value={readingLevel}
+                      onChange={(e) => setReadingLevel(e.target.value)}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                      Subject/Topic
+                    </label>
+                    <input
+                      type="text"
+                      placeholder="e.g., Animals, Space, Friendship"
+                      className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+                      value={subject}
+                      onChange={(e) => setSubject(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <button
+                  onClick={generateContent}
+                  disabled={loading}
+                  className="w-full bg-blue-600 text-white py-3 px-6 rounded-lg font-medium hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed flex items-center justify-center gap-2 transition"
+                >
+                  {loading ? (
+                    <>
+                      <svg className="w-5 h-5 animate-spin" fill="none" viewBox="0 0 24 24">
+                        <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                        <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                      </svg>
+                      Generating...
+                    </>
+                  ) : (
+                    'Generate Decodable Text'
+                  )}
+                </button>
+
+                {error && (
+                  <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-lg">
+                    {error}
+                  </div>
+                )}
+
+                {generatedContent && (
+                  <div className="mt-8 space-y-6">
+                    <div className="bg-blue-50 p-6 rounded-lg">
+                      <h2 className="text-xl font-bold text-gray-800 mb-4">Generated Text</h2>
+                      <div className="prose prose-lg">
+                        {generatedContent.text.split('\n').map((paragraph, idx) => (
+                          <p key={idx} className="mb-3 text-gray-700">{paragraph}</p>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="bg-green-50 p-6 rounded-lg">
+                      <h2 className="text-xl font-bold text-gray-800 mb-4">Comprehension Questions</h2>
+                      <div className="space-y-4">
+                        {generatedContent.questions.map((q, idx) => (
+                          <div key={idx} className="bg-white p-4 rounded-lg shadow">
+                            <p className="font-semibold text-gray-800 mb-2">
+                              {idx + 1}. {q.question}
+                            </p>
+                            <div className="ml-4 space-y-1">
+                              {q.options.map((opt, optIdx) => (
+                                <p key={optIdx} className="text-gray-700">{opt}</p>
+                              ))}
+                            </div>
+                            <p className="mt-2 text-sm text-green-600 font-medium">
+                              Correct Answer: {q.correct}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="bg-gradient-to-r from-purple-50 to-pink-50 p-6 rounded-lg border-2 border-purple-200">
+                      <h2 className="text-xl font-bold text-gray-800 mb-4 flex items-center gap-2">
+                        <svg className="w-6 h-6 text-purple-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
+                        </svg>
+                        Share with Students
+                      </h2>
+                      <p className="text-gray-700 mb-4">
+                        Students can click this link to read the text and submit their answers directly to your Google Sheet:
+                      </p>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          readOnly
+                          value={generateStudentLink()}
+                          className="flex-1 px-4 py-2 bg-white border border-gray-300 rounded-lg text-sm"
+                        />
+                        <button
+                          onClick={copyStudentLink}
+                          className="bg-purple-600 text-white px-6 py-2 rounded-lg hover:bg-purple-700 transition flex items-center gap-2"
+                        >
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                          </svg>
+                          Copy Link
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="bg-orange-50 p-6 rounded-lg">
+                      <h2 className="text-xl font-bold text-gray-800 mb-4">Export Options</h2>
+                      <div className="grid md:grid-cols-2 gap-3">
+                        <button
+                          onClick={exportToCSV}
+                          className="flex items-center justify-center gap-2 bg-green-600 text-white py-2 px-4 rounded-lg hover:bg-green-700 transition"
+                        >
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                          </svg>
+                          CSV Template
+                        </button>
+                        <button
+                          onClick={exportToJSON}
+                          className="flex items-center justify-center gap-2 bg-indigo-600 text-white py-2 px-4 rounded-lg hover:bg-indigo-700 transition"
+                        >
+                          <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                          </svg>
+                          JSON Data
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-6 bg-white rounded-lg shadow-lg p-6">
+              <h3 className="text-lg font-bold text-gray-800 mb-3">How to Use</h3>
+              <ol className="list-decimal list-inside space-y-2 text-gray-700">
+                <li>Enter the reading level (e.g., Grade 1, Kindergarten, Early Reader)</li>
+                <li>Enter the subject or topic (e.g., Animals, Space, Friendship)</li>
+                <li>Click "Generate Decodable Text" - powered by Google's Gemini AI</li>
+                <li>Copy the student link and share it with your students</li>
+                <li>Student responses automatically save to your Google Sheet</li>
+                <li>Export the sheet data to upload to NotebookLM for analysis</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.render(<DecodableTextGenerator />, document.getElementById('root'));
+  </script>
+</body>
+</html>
